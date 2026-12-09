@@ -164,6 +164,48 @@ final class BodyTransportTest extends TestCase {
   }
 
   /**
+   * A refresh token from the HttpOnly cookie never comes back in the response body, even with
+   * token_transport=body, so scripts on the page cannot read it out.
+   *
+   * @throws GuzzleException
+   */
+  public function testCookieTokenNeverReturnedInBody(): void {
+    $user = $this->createUser();
+    $login = $this->login($user, 'laptop');
+
+    foreach ([false, true] as $json) {
+      // /token: a refresh-token login, no new refresh token and the cookie is left alone.
+      $result = $this->post('token', ['device' => 'laptop', 'token_transport' => 'body'], $login['refresh_token'], $json);
+      $this->assertEquals(200, $result['status'], json_encode($result['body']));
+      $this->assertArrayNotHasKey('refresh_token', $result['body']['data']);
+      $this->assertArrayNotHasKey('refresh_token', $result['body']);
+      $this->assertNull($result['cookie']);
+    }
+
+    $current = $login['refresh_token'];
+    foreach ([false, true] as $json) {
+      // /token/refresh: rotated back into the cookie, never into the body.
+      $result = $this->post('token/refresh', ['device' => 'laptop', 'token_transport' => 'body'], $current, $json);
+      $this->assertEquals(200, $result['status'], json_encode($result['body']));
+      $this->assertArrayNotHasKey('refresh_token', $result['body']);
+      $this->assertNotNull($result['cookie']);
+      $this->assertFalse($result['cookie']['expired']);
+      $this->assertNotEquals($current, $result['cookie']['value']);
+      $this->assertStringNotContainsString($result['cookie']['value'], json_encode($result['body']));
+      // The old cookie token is refused, the new one works.
+      $this->assertEquals(401, $this->cookieRefreshLogin($current, 'laptop')['status']);
+      $current = $result['cookie']['value'];
+      $this->assertEquals(200, $this->cookieRefreshLogin($current, 'laptop')['status']);
+    }
+
+    // An empty body token with token_transport=body still counts as a cookie token.
+    $result = $this->post('token/refresh', ['refresh_token' => '', 'device' => 'laptop', 'token_transport' => 'body'], $current);
+    $this->assertEquals(200, $result['status'], json_encode($result['body']));
+    $this->assertArrayNotHasKey('refresh_token', $result['body']);
+    $this->assertFalse($result['cookie']['expired']);
+  }
+
+  /**
    * A token in the body is used rather than the cookie; with no body token the cookie still works.
    *
    * @throws GuzzleException

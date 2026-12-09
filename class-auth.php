@@ -626,7 +626,11 @@ class Auth {
 			'message'    => __( 'Token is valid', 'jwt-auth' ),
 		);
 
-		if ( $this->is_body_transport( $request ) ) {
+		// The new refresh token goes back in the response body only if the
+		// client asked for that and sent the old one in the body. One that
+		// came from the HttpOnly cookie always goes back in the cookie, so
+		// scripts on the page can never read it.
+		if ( $this->is_body_transport( $request ) && '' !== $this->get_request_body_refresh_token( $request ) ) {
 			$this->invalidate_cookie();
 			$response['refresh_token'] = $refresh_token_data['token'];
 		} else {
@@ -733,15 +737,27 @@ class Auth {
 	 * @return string The refresh token, or an empty string if none.
 	 */
 	private function get_request_refresh_token( WP_REST_Request $request ) {
+		$refresh_token = $this->get_request_body_refresh_token( $request );
+
+		if ( '' === $refresh_token ) {
+			$refresh_token = isset( $_COOKIE['refresh_token'] ) && is_string( $_COOKIE['refresh_token'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['refresh_token'] ) ) : '';
+		}
+
+		return $refresh_token;
+	}
+
+	/**
+	 * Get the refresh token sent in the request body (JSON or form data).
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return string The refresh token, or an empty string if none.
+	 */
+	private function get_request_body_refresh_token( WP_REST_Request $request ) {
 		$json_params   = $request->get_json_params();
 		$body_params   = $request->get_body_params();
 		$refresh_token = isset( $json_params['refresh_token'] ) ? $json_params['refresh_token'] : ( isset( $body_params['refresh_token'] ) ? $body_params['refresh_token'] : null );
 
-		if ( ! is_string( $refresh_token ) || '' === $refresh_token ) {
-			$refresh_token = isset( $_COOKIE['refresh_token'] ) && is_string( $_COOKIE['refresh_token'] ) ? wp_unslash( $_COOKIE['refresh_token'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized below.
-		}
-
-		return sanitize_text_field( $refresh_token );
+		return is_string( $refresh_token ) ? sanitize_text_field( $refresh_token ) : '';
 	}
 
 	/**
