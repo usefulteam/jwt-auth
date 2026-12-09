@@ -725,14 +725,17 @@ class Auth {
 	/**
 	 * Get the refresh token a request was sent with.
 	 *
-	 * The refresh_token parameter (in the request body or query) is used if
-	 * given, otherwise the refresh_token cookie.
+	 * The refresh_token parameter in the request body (JSON or form data) is
+	 * used if given, otherwise the refresh_token cookie. A refresh token in
+	 * the URL is ignored, so it does not end up in server logs.
 	 *
 	 * @param WP_REST_Request $request The request.
 	 * @return string The refresh token, or an empty string if none.
 	 */
 	private function get_request_refresh_token( WP_REST_Request $request ) {
-		$refresh_token = $request->get_param( 'refresh_token' );
+		$json_params   = $request->get_json_params();
+		$body_params   = $request->get_body_params();
+		$refresh_token = isset( $json_params['refresh_token'] ) ? $json_params['refresh_token'] : ( isset( $body_params['refresh_token'] ) ? $body_params['refresh_token'] : null );
 
 		if ( ! is_string( $refresh_token ) || '' === $refresh_token ) {
 			$refresh_token = isset( $_COOKIE['refresh_token'] ) && is_string( $_COOKIE['refresh_token'] ) ? wp_unslash( $_COOKIE['refresh_token'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized below.

@@ -93,6 +93,23 @@ final class BodyTransportTest extends TestCase {
   }
 
   /**
+   * A refresh token in the URL is ignored, so it is not left in server logs.
+   *
+   * @throws GuzzleException
+   */
+  public function testRefreshTokenInUrlIsIgnored(): void {
+    $user = $this->createUser();
+    $login = $this->login($user, 'phone', true);
+    $query = ['refresh_token' => $login['refresh_token'], 'device' => 'phone'];
+
+    foreach (['token', 'token/refresh'] as $path) {
+      $response = $this->client->post("/wp-json/jwt-auth/v1/$path", ['query' => $query]);
+      $this->assertEquals(401, $response->getStatusCode(), $path);
+    }
+    $this->assertEquals(200, $this->bodyRefreshLogin($login['refresh_token'], 'phone')['status']);
+  }
+
+  /**
    * @throws GuzzleException
    */
   public function testExpiredBodyTokenIsRefused(): void {
