@@ -106,6 +106,7 @@ final class BodyTransportTest extends TestCase {
       $response = $this->client->post("/wp-json/jwt-auth/v1/$path", ['query' => $query]);
       $this->assertEquals(401, $response->getStatusCode(), $path);
     }
+    $this->client->post('/wp-json/jwt-auth/v1/token/revoke', ['query' => $query]);
     $this->assertEquals(200, $this->bodyRefreshLogin($login['refresh_token'], 'phone')['status']);
   }
 

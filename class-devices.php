@@ -212,6 +212,47 @@ class Devices {
 	}
 
 	/**
+	 * Log out one of the user's devices.
+	 *
+	 * Removes the device from the user's connected devices, so its access
+	 * tokens are refused, and deletes its refresh tokens. Refresh tokens are
+	 * stored under the device value the app sent, so they are matched by the
+	 * name the device is listed under. A refresh token stored without a
+	 * listed name is matched by its device value alone.
+	 *
+	 * @param int    $user_id The user id.
+	 * @param string $device  The device value the app sent, or the name it is listed under.
+	 * @return bool Whether anything was removed.
+	 */
+	public static function log_out_device( $user_id, $device ) {
+		$device      = (string) $device;
+		$device_name = self::get_device_name( $device );
+
+		if ( '' === $device_name ) {
+			return self::revoke_refresh_tokens(
+				$user_id,
+				function ( $token_device ) use ( $device ) {
+					return $token_device === $device;
+				}
+			);
+		}
+
+		$removed = delete_user_meta( $user_id, 'jwt_auth_device', $device_name );
+		if ( $removed ) {
+			delete_user_meta( $user_id, self::sanitize_device_key( $device_name ) );
+		}
+
+		$revoked = self::revoke_refresh_tokens(
+			$user_id,
+			function ( $token_device ) use ( $device_name ) {
+				return self::get_device_name( $token_device ) === $device_name;
+			}
+		);
+
+		return $removed || $revoked;
+	}
+
+	/**
 	 * Delete the user's refresh tokens for devices that are not in their list
 	 * of connected devices. Earlier versions left these behind when a device
 	 * was removed or the password was changed.
@@ -315,8 +356,8 @@ class Devices {
 	 * @param string $key The device key.
 	 * @return string The sanitized device key.
 	 */
-	private function sanitize_device_key( $key ) {
-		return 'jwt_auth_device_' . str_replace( ' ', '_', $this->sanitize_device_name( $key ) );
+	private static function sanitize_device_key( $key ) {
+		return 'jwt_auth_device_' . str_replace( ' ', '_', self::sanitize_device_name( $key ) );
 	}
 
 	/**
@@ -438,21 +479,9 @@ class Devices {
 			return;
 		}
 
-		$removed = delete_user_meta( $user_id, 'jwt_auth_device', $device );
+		$removed = self::log_out_device( $user_id, $device );
+
 		if ( $removed ) {
-			delete_user_meta( $user_id, $this->sanitize_device_key( $device ) );
-		}
-
-		// Revoke the device's refresh tokens. They are stored under the device
-		// value the app sent, so compare by the name the device is listed under.
-		$revoked = self::revoke_refresh_tokens(
-			$user_id,
-			function ( $token_device ) use ( $device ) {
-				return self::get_device_name( $token_device ) === $device;
-			}
-		);
-
-		if ( $removed || $revoked ) {
 			wp_send_json_success();
 		} else {
 			wp_send_json_error();
