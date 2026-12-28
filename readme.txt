@@ -3,8 +3,8 @@
 Contributors: contactjavas, tha_sun, dominic_ks
 Tags: jwt, jwt-auth, token-authentication, json-web-token
 Requires at least: 5.2
-Tested up to: 7.1
-Stable tag: 3.0.3
+Tested up to: 7.2
+Stable tag: 3.1.0
 Requires PHP: 7.2
 License: GPLv3
 License URI: https://oss.ninja/gpl-3.0?organization=Useful%20Team&project=WordPress%20JWT%20Auth
@@ -92,12 +92,13 @@ When the plugin is activated, a new namespace is added.
 /jwt-auth/v1
 `
 
-Also, three new *POST* endpoints are added to this namespace.
+Also, four new *POST* endpoints are added to this namespace.
 
 `
 /wp-json/jwt-auth/v1/token
 /wp-json/jwt-auth/v1/token/validate
 /wp-json/jwt-auth/v1/token/refresh
+/wp-json/jwt-auth/v1/token/revoke
 `
 
 ## Requesting/ Generating Token
@@ -233,9 +234,11 @@ curl -F device="abc-def" -b "refresh_token=123.abcdef..." /wp-json/jwt-auth/v1/t
 curl -F device="abc-def" -b "refresh_token=123.abcdef..." /wp-json/jwt-auth/v1/token/refresh
 `
 
-= Refresh Token in the Body ([docs](https://github.com/usefulteam/jwt-auth#refresh-token-in-the-request-body)) =
+= Refresh Token in the Body, and Logging Out ([docs](https://github.com/usefulteam/jwt-auth#refresh-token-in-the-request-body)) =
 
 Apps that cannot use cookies can log in with `token_transport=body` to receive `data.refresh_token`, then send it as the `refresh_token` parameter. Unlike the HttpOnly cookie, it can be read by the app's JavaScript.
+
+`/wp-json/jwt-auth/v1/token/revoke` logs out the device whose refresh token (parameter or cookie) and `device` are sent. It always answers `jwt_auth_revoked_token`.
 
 
 ## Errors
@@ -821,6 +824,12 @@ You can help this plugin stay alive and maintained by giving **5 Stars** Rating/
 3. Other error responses
 
 == Changelog ==
+= 3.1.0 =
+- New: Refresh tokens can be sent and received in the request and response body, for apps that cannot use cookies: the `refresh_token` parameter, and `token_transport=body` to receive them. (#141)
+- New: `POST /wp-json/jwt-auth/v1/token/revoke` logs out the device whose refresh token is sent. It only acts on a genuine refresh token, and always gives the same answer.
+- Removing a device from the user's profile and revoking its refresh token share the same code.
+- Tested up to WordPress 7.2.
+
 = 3.0.3 =
 - Security: Refresh tokens are revoked when a user's password is changed or reset, including when it is set directly with wp_set_password().
 - Security: Removing a connected device revokes its refresh token. A refresh token can no longer be used for a device that is not in the user's connected devices, and only a login with username and password adds a device.
@@ -922,5 +931,8 @@ You can help this plugin stay alive and maintained by giving **5 Stars** Rating/
 - Working version.
 
 == Upgrade Notice ==
+= 3.1.0 =
+Adds refresh tokens in the request body (optional) and a route to log out a device. Nothing changes for apps that use the cookie.
+
 = 3.0.3 =
 Security fix: refresh tokens are revoked when a password changes or a device is removed. Apps sending JSON with a device log in again once. If a refresh token may have been exposed, change that user's password.

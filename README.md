@@ -87,13 +87,14 @@ When the plugin is activated, a new namespace is added.
 /jwt-auth/v1
 ```
 
-Also, three new endpoints are added to this namespace.
+Also, four new endpoints are added to this namespace.
 
 | Endpoint                              | HTTP Verb |
 | ------------------------------------- | --------- |
 | _/wp-json/jwt-auth/v1/token_          | POST      |
 | _/wp-json/jwt-auth/v1/token/validate_ | POST      |
 | _/wp-json/jwt-auth/v1/token/refresh_  | POST      |
+| _/wp-json/jwt-auth/v1/token/revoke_   | POST      |
 
 ## Requesting/ Generating Token
 
@@ -245,6 +246,28 @@ curl -F device="abc-def" -F refresh_token="123.abcdef..." /wp-json/jwt-auth/v1/t
 ```
 ```sh
 curl -F device="abc-def" -F token_transport=body -F refresh_token="123.abcdef..." /wp-json/jwt-auth/v1/token/refresh
+```
+
+### Revoking a Refresh Token (Logging Out)
+
+`/wp-json/jwt-auth/v1/token/revoke`
+
+To log out a device, submit a POST request to the revoke endpoint with its refresh token, as the `refresh_token` parameter or the `refresh_token` cookie, and the same `device` parameter it was issued for.
+
+If the refresh token is the one issued for that device, the device is logged out in the same way as when it is removed from the user's connected devices: its refresh token is deleted, and its access tokens are no longer accepted. The user's other devices are not affected. (An access token issued without a `device` stays valid until it expires.)
+
+The response is always the same, whether or not the refresh token was valid, and the refresh token cookie is expired:
+
+```json
+{
+	"success": true,
+	"statusCode": 200,
+	"code": "jwt_auth_revoked_token",
+	"message": "Refresh token revoked."
+}
+```
+```sh
+curl -F device="abc-def" -F refresh_token="123.abcdef..." /wp-json/jwt-auth/v1/token/revoke
 ```
 
 

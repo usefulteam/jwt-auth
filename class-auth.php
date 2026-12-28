@@ -82,6 +82,16 @@ class Auth {
 				'permission_callback' => '__return_true',
 			)
 		);
+
+		register_rest_route(
+			$this->namespace,
+			'token/revoke',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( $this, 'revoke_token' ),
+				'permission_callback' => '__return_true',
+			)
+		);
 	}
 
 	/**
@@ -638,6 +648,69 @@ class Auth {
 		}
 
 		return new WP_REST_Response( $response );
+	}
+
+	/**
+	 * Revokes a refresh token, logging out the device it was issued for.
+	 *
+	 * The refresh token is read from the request body, or else from the cookie.
+	 * If it is genuine (even if it has expired), the device is logged out in
+	 * the same way as when it is removed from the user's connected devices:
+	 * its refresh tokens are deleted, and its access tokens are refused from
+	 * then on. Anything else is ignored. The response is the same either way,
+	 * so it does not reveal whether a token was valid, and the refresh token
+	 * cookie is always expired.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return WP_REST_Response Returns WP_REST_Response.
+	 */
+	public function revoke_token( WP_REST_Request $request ) {
+		$refresh_token = $this->get_request_refresh_token( $request );
+		$device        = $this->get_request_device( $request );
+
+		if ( '' !== $refresh_token ) {
+			$user_id = $this->get_refresh_token_owner( $refresh_token, $device );
+
+			if ( $user_id ) {
+				Devices::log_out_device( $user_id, $device );
+			}
+		}
+
+		$this->invalidate_cookie();
+
+		return new WP_REST_Response(
+			array(
+				'success'    => true,
+				'statusCode' => 200,
+				'code'       => 'jwt_auth_revoked_token',
+				'message'    => __( 'Refresh token revoked.', 'jwt-auth' ),
+			),
+			200
+		);
+	}
+
+	/**
+	 * Get the user a refresh token was issued to, if it is the one stored for
+	 * the device, whether or not it has expired.
+	 *
+	 * @param string $refresh_token The refresh token.
+	 * @param string $device The device of the refresh token.
+	 * @return int The user ID, or 0 if the refresh token is not the one stored.
+	 */
+	private function get_refresh_token_owner( $refresh_token, $device ) {
+		$parts = explode( '.', $refresh_token );
+		if ( count( $parts ) !== 2 || empty( intval( $parts[0] ) ) || empty( $parts[1] ) ) {
+			return 0;
+		}
+
+		$user_id             = intval( $parts[0] );
+		$user_refresh_tokens = get_user_meta( $user_id, 'jwt_auth_refresh_tokens', true );
+
+		if ( ! is_array( $user_refresh_tokens ) || empty( $user_refresh_tokens[ $device ]['token'] ) ) {
+			return 0;
+		}
+
+		return hash_equals( (string) $user_refresh_tokens[ $device ]['token'], $parts[1] ) ? $user_id : 0;
 	}
 
 	/**
