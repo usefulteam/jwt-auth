@@ -187,7 +187,7 @@ When authenticating with `username` and `password` as the parameters to `/wp-jso
 
 `/wp-json/jwt-auth/v1/token`
 
-To generate new access token using the refresh token, submit a POST request to the token endpoint together with the `refresh_token` cookie.
+To generate new access token using the refresh token, submit a POST request to the token endpoint together with the `refresh_token` cookie (or the `refresh_token` parameter, see [Refresh Token in the Request Body](#refresh-token-in-the-request-body)).
 
 Use the optional parameter `device` with the device identifier to associate the token with that device.
 
@@ -223,6 +223,28 @@ curl -F device="abc-def" -b "refresh_token=123.abcdef..." /wp-json/jwt-auth/v1/t
 ```
 ```sh
 curl -F device="abc-def" -b "refresh_token=123.abcdef..." /wp-json/jwt-auth/v1/token/refresh
+```
+
+### Refresh Token in the Request Body
+
+Apps that cannot use cookies, such as mobile apps or apps on another domain, can send and receive the refresh token in the request and response body instead.
+
+- To receive the refresh token in the response body, add the parameter `token_transport` with the value `body` when logging in with `username` and `password`. The refresh token is then returned as `data.refresh_token` instead of a cookie, and any refresh token cookie is expired.
+- To use the refresh token, send it in the request body (JSON or form data) as the parameter `refresh_token` to `/wp-json/jwt-auth/v1/token` or `/wp-json/jwt-auth/v1/token/refresh`, with the same `device` it was issued for. A `refresh_token` parameter is used instead of the cookie if both are sent. A `refresh_token` in the URL is ignored.
+- `/wp-json/jwt-auth/v1/token/refresh` replaces the refresh token as before. If the refresh token was sent in the body and `token_transport=body` is given, the new refresh token is returned as `refresh_token` in the response body; otherwise it is sent as a cookie. A refresh token sent as the cookie is always replaced by a new cookie, never returned in the body, so it stays out of reach of JavaScript.
+
+A refresh token in the body is checked in exactly the same way as one in a cookie, and is revoked in the same way when the password is changed or the device is removed.
+
+Note: unlike the cookie, which is HttpOnly, a refresh token returned in the body can be read by the app's JavaScript, and so by any script running on the app's pages. Store it only where scripts from other sources cannot reach it.
+
+```sh
+curl -F device="abc-def" -F token_transport=body -F username=myuser -F password=mypass /wp-json/jwt-auth/v1/token
+```
+```sh
+curl -F device="abc-def" -F refresh_token="123.abcdef..." /wp-json/jwt-auth/v1/token
+```
+```sh
+curl -F device="abc-def" -F token_transport=body -F refresh_token="123.abcdef..." /wp-json/jwt-auth/v1/token/refresh
 ```
 
 

@@ -195,7 +195,7 @@ When authenticating with `username` and `password` as the parameters to `/wp-jso
 
 `/wp-json/jwt-auth/v1/token`
 
-To generate new access token using the refresh token, submit a POST request to the token endpoint together with the `refresh_token` cookie.
+To generate new access token using the refresh token, submit a POST request to the token endpoint together with the `refresh_token` cookie (or the `refresh_token` parameter).
 
 Use the optional parameter `device` with the device identifier to associate the token with that device.
 
@@ -232,6 +232,10 @@ curl -F device="abc-def" -b "refresh_token=123.abcdef..." /wp-json/jwt-auth/v1/t
 `
 curl -F device="abc-def" -b "refresh_token=123.abcdef..." /wp-json/jwt-auth/v1/token/refresh
 `
+
+= Refresh Token in the Body ([docs](https://github.com/usefulteam/jwt-auth#refresh-token-in-the-request-body)) =
+
+Apps that cannot use cookies can log in with `token_transport=body` to receive `data.refresh_token`, then send it as the `refresh_token` parameter. Unlike the HttpOnly cookie, it can be read by the app's JavaScript.
 
 
 ## Errors

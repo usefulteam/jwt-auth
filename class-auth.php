@@ -148,9 +148,10 @@ class Auth {
 	public function get_token( WP_REST_Request $request ) {
 		$secret_key = defined( 'JWT_AUTH_SECRET_KEY' ) ? JWT_AUTH_SECRET_KEY : false;
 
-		$username    = $request->get_param( 'username' );
-		$password    = $request->get_param( 'password' );
-		$custom_auth = $request->get_param( 'custom_auth' );
+		$username      = $request->get_param( 'username' );
+		$password      = $request->get_param( 'password' );
+		$custom_auth   = $request->get_param( 'custom_auth' );
+		$refresh_token = $this->get_request_refresh_token( $request );
 
 		// First thing, check the secret key if not exist return a error.
 		if ( ! $secret_key ) {
@@ -167,8 +168,8 @@ class Auth {
 		}
 
 		if ( ( isset( $username ) && ! isset( $password ) )
-			|| ( ! isset( $username ) && isset( $password ) ) 
-			|| ! isset( $_COOKIE['refresh_token'] ) ) {
+			|| ( ! isset( $username ) && isset( $password ) )
+			|| ( ! isset( $username ) && ! isset( $password ) && '' === $refresh_token ) ) {
 			$user = new WP_Error(
 				'jwt_auth_missing_credentials',
 				__( 'Username and password are required', 'jwt-auth' ),
@@ -181,9 +182,10 @@ class Auth {
 		if ( isset( $username ) && isset( $password ) ) {
 			$user = $this->authenticate_user( $username, $password, $custom_auth );
 		}
-		elseif ( isset( $_COOKIE['refresh_token'] ) ) {
+		elseif ( '' !== $refresh_token ) {
+			// The refresh token from the request body, or else from the cookie.
 			$device  = $this->get_request_device( $request );
-			$user_id = $this->validate_refresh_token( sanitize_text_field( wp_unslash( $_COOKIE['refresh_token'] ) ), $device );
+			$user_id = $this->validate_refresh_token( $refresh_token, $device );
 
 			// If we receive a REST response, then validation failed.
 			if ( $user_id instanceof WP_REST_Response ) {
@@ -221,9 +223,19 @@ class Auth {
 		// Valid credentials, the user exists, let's generate the token.
 		$response = $this->generate_token( $user, false );
 
-		// Add the refresh token as a HttpOnly cookie to the response.
+		// Issue a refresh token: as a HttpOnly cookie by default, or in the
+		// response body if the client asked for it with token_transport=body.
 		if ( $username && $password ) {
-			$this->send_refresh_token( $user, $request );
+			$refresh_token_data = $this->generate_refresh_token( $user, $this->get_request_device( $request ) );
+
+			if ( $this->is_body_transport( $request ) ) {
+				$this->invalidate_cookie();
+				if ( is_array( $response ) ) {
+					$response['data']['refresh_token'] = $refresh_token_data['token'];
+				}
+			} else {
+				$this->set_refresh_token_cookie( $refresh_token_data );
+			}
 		}
 
 		return $response;
@@ -289,29 +301,42 @@ class Auth {
 	}
 
 	/**
-	 * Sends a new refresh token.
+	 * Sends a new refresh token as a HttpOnly cookie.
 	 *
-	 * @param \WP_User $user The WP_User object.
+	 * Generates and stores a new refresh token for the device the request was
+	 * sent with, replacing the device's previous one, and sets the cookie.
+	 *
+	 * @param \WP_User         $user The WP_User object.
 	 * @param \WP_REST_Request $request The request.
 	 *
 	 * @return void
 	 */
 	public function send_refresh_token( \WP_User $user, \WP_REST_Request $request ) {
+		$this->set_refresh_token_cookie( $this->generate_refresh_token( $user, $this->get_request_device( $request ) ) );
+	}
+
+	/**
+	 * Generates and stores a new refresh token for a user's device.
+	 *
+	 * The refresh token replaces the previous one of the given device only, not
+	 * affecting other devices.
+	 *
+	 * @param \WP_User $user The WP_User object.
+	 * @param string   $device The device value the request was sent with.
+	 *
+	 * @return array The refresh token as sent to the client ('token'), its expiry timestamp ('expires') and the device ('device').
+	 */
+	public function generate_refresh_token( \WP_User $user, $device ) {
+		$device        = (string) $device;
 		$refresh_token = bin2hex( random_bytes( 32 ) );
 		$created       = time();
 		$expires       = $created + DAY_IN_SECONDS * 30;
 		$expires       = apply_filters( 'jwt_auth_refresh_expire', $expires, $created );
 
-		setcookie( 'refresh_token', $user->ID . '.' . $refresh_token, $expires, COOKIEPATH, COOKIE_DOMAIN, is_ssl(), true );
-
-		// Save new refresh token for the user, replacing the previous one.
-		// The refresh token is rotated for the passed device only, not affecting
-		// other devices.
 		$user_refresh_tokens = get_user_meta( $user->ID, 'jwt_auth_refresh_tokens', true );
 		if ( ! is_array( $user_refresh_tokens ) ) {
 			$user_refresh_tokens = array();
 		}
-		$device = $this->get_request_device( $request );
 		$user_refresh_tokens[ $device ] = array(
 			'token'   => $refresh_token,
 			'expires' => $expires,
@@ -320,12 +345,38 @@ class Auth {
 
 		// Store next expiry for cron_purge_expired_refresh_tokens event.
 		$expires_next = $expires;
-		foreach ( $user_refresh_tokens as $device ) {
-			if ( $device['expires'] < $expires_next ) {
-				$expires_next = $device['expires'];
+		foreach ( $user_refresh_tokens as $device_data ) {
+			if ( $device_data['expires'] < $expires_next ) {
+				$expires_next = $device_data['expires'];
 			}
 		}
 		update_user_meta( $user->ID, 'jwt_auth_refresh_tokens_expires_next', $expires_next );
+
+		return array(
+			'token'   => $user->ID . '.' . $refresh_token,
+			'expires' => $expires,
+			'device'  => $device,
+		);
+	}
+
+	/**
+	 * Sets the refresh token cookie.
+	 *
+	 * @param array $refresh_token_data The refresh token data from generate_refresh_token().
+	 *
+	 * @return void
+	 */
+	private function set_refresh_token_cookie( array $refresh_token_data ) {
+		setcookie( 'refresh_token', $refresh_token_data['token'], $refresh_token_data['expires'], COOKIEPATH, COOKIE_DOMAIN, is_ssl(), true );
+	}
+
+	/**
+	 * Expires the refresh token cookie.
+	 *
+	 * @return void
+	 */
+	public function invalidate_cookie() {
+		setcookie( 'refresh_token', '', time() - HOUR_IN_SECONDS, COOKIEPATH, COOKIE_DOMAIN, is_ssl(), true );
 	}
 
 	/**
@@ -544,27 +595,29 @@ class Auth {
 	 * @return WP_REST_Response Returns WP_REST_Response.
 	 */
 	public function refresh_token( WP_REST_Request $request ) {
-		if ( ! isset( $_COOKIE['refresh_token'] ) ) {
+		// The refresh token from the request body, or else from the cookie.
+		$refresh_token = $this->get_request_refresh_token( $request );
+		if ( '' === $refresh_token ) {
 			return new WP_REST_Response(
 				array(
 					'success'    => false,
 					'statusCode' => 401,
 					'code'       => 'jwt_auth_no_auth_cookie',
-					'message'    => __( 'Refresh token cookie not found.', 'jwt-auth' ),
+					'message'    => __( 'Refresh token not provided.', 'jwt-auth' ),
 				),
 				401
 			);
 		}
 		$device = $this->get_request_device( $request );
 
-		$user_id = $this->validate_refresh_token( sanitize_text_field( wp_unslash( $_COOKIE['refresh_token'] ) ), $device );
+		$user_id = $this->validate_refresh_token( $refresh_token, $device );
 		if ( $user_id instanceof WP_REST_Response ) {
 			return $user_id;
 		}
 
-		// Generate a new access token.
-		$user = get_user_by( 'id', $user_id );
-		$this->send_refresh_token( $user, $request );
+		// Generate a new refresh token, replacing the one just used.
+		$user               = get_user_by( 'id', $user_id );
+		$refresh_token_data = $this->generate_refresh_token( $user, $device );
 
 		$response = array(
 			'success'    => true,
@@ -572,18 +625,30 @@ class Auth {
 			'code'       => 'jwt_auth_valid_token',
 			'message'    => __( 'Token is valid', 'jwt-auth' ),
 		);
+
+		// The new refresh token goes back in the response body only if the
+		// client asked for that and sent the old one in the body. One that
+		// came from the HttpOnly cookie always goes back in the cookie, so
+		// scripts on the page can never read it.
+		if ( $this->is_body_transport( $request ) && '' !== $this->get_request_body_refresh_token( $request ) ) {
+			$this->invalidate_cookie();
+			$response['refresh_token'] = $refresh_token_data['token'];
+		} else {
+			$this->set_refresh_token_cookie( $refresh_token_data );
+		}
+
 		return new WP_REST_Response( $response );
 	}
 
 	/**
 	 * Validates refresh token.
 	 *
-	 * @param string $refresh_token_cookie The refresh token to validate.
+	 * @param string $refresh_token_value The refresh token to validate.
 	 * @param string $device The device of the refresh token.
 	 * @return int|WP_REST_Response Returns user ID if valid or WP_REST_Response on error.
 	 */
-	public function validate_refresh_token( $refresh_token_cookie, $device ) {
-		$parts = explode( '.', $refresh_token_cookie );
+	public function validate_refresh_token( $refresh_token_value, $device ) {
+		$parts = explode( '.', $refresh_token_value );
 		if ( count( $parts ) !== 2 || empty( intval( $parts[0] ) ) || empty( $parts[1] ) ) {
 			return new WP_REST_Response(
 				array(
@@ -659,6 +724,51 @@ class Auth {
 	private function get_request_device( WP_REST_Request $request ) {
 		$device = $request->get_param( 'device' );
 		return is_scalar( $device ) && $device ? (string) $device : '';
+	}
+
+	/**
+	 * Get the refresh token a request was sent with.
+	 *
+	 * The refresh_token parameter in the request body (JSON or form data) is
+	 * used if given, otherwise the refresh_token cookie. A refresh token in
+	 * the URL is ignored, so it does not end up in server logs.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return string The refresh token, or an empty string if none.
+	 */
+	private function get_request_refresh_token( WP_REST_Request $request ) {
+		$refresh_token = $this->get_request_body_refresh_token( $request );
+
+		if ( '' === $refresh_token ) {
+			$refresh_token = isset( $_COOKIE['refresh_token'] ) && is_string( $_COOKIE['refresh_token'] ) ? sanitize_text_field( wp_unslash( $_COOKIE['refresh_token'] ) ) : '';
+		}
+
+		return $refresh_token;
+	}
+
+	/**
+	 * Get the refresh token sent in the request body (JSON or form data).
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return string The refresh token, or an empty string if none.
+	 */
+	private function get_request_body_refresh_token( WP_REST_Request $request ) {
+		$json_params   = $request->get_json_params();
+		$body_params   = $request->get_body_params();
+		$refresh_token = isset( $json_params['refresh_token'] ) ? $json_params['refresh_token'] : ( isset( $body_params['refresh_token'] ) ? $body_params['refresh_token'] : null );
+
+		return is_string( $refresh_token ) ? sanitize_text_field( $refresh_token ) : '';
+	}
+
+	/**
+	 * Whether the client asked for refresh tokens in the response body
+	 * instead of a cookie.
+	 *
+	 * @param WP_REST_Request $request The request.
+	 * @return bool
+	 */
+	private function is_body_transport( WP_REST_Request $request ) {
+		return 'body' === $request->get_param( 'token_transport' );
 	}
 
 	/**
